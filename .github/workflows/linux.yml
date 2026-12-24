@@ -33,8 +33,12 @@ jobs:
           nix path-info -Sh ./result
 
       - name: Check the installed files
+        env:
+          REF: ${{ inputs.ref }}
         run: |
           fail=0
+          # Ubuntu's ldd resolves against Ubuntu's glibc, use the one the package was built with
+          ldd=$(nix build --no-link --print-out-paths "github:LashaKamadadze/nixpkgs/$REF#glibc.bin")/bin/ldd
           cd result
           find . -type f -not -path './share/sable/dist/*' | sort
           for f in bin/sable \
@@ -50,11 +54,12 @@ jobs:
           [ "$(cat share/sable/package-type)" = nix ] || { echo "::error::package-type is wrong"; fail=1; }
           for n in $(find share/sable/app.asar.unpacked -name '*.node'); do
             echo "== $n"
-            if ldd "$n" | grep 'not found'; then echo "::error::$n has missing libraries"; fail=1; fi
+            if "$ldd" "$n" 2>&1 | grep 'not found'; then echo "::error::$n has missing libraries"; fail=1; fi
           done
           exit $fail
 
       - name: Launch and take a screenshot
+        if: success() || failure()
         run: |
           # Chromium's sandbox needs user namespaces, which Ubuntu 24.04 restricts
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
