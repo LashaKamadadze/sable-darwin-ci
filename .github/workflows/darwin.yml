@@ -5,7 +5,7 @@ on:
     inputs:
       ref:
         description: branch or commit of LashaKamadadze/nixpkgs to build
-        default: sable-desktop-darwin
+        default: sable-desktop-darwin-26.12.3
 
 jobs:
   build:
@@ -67,6 +67,10 @@ jobs:
           if grep -q 'not bound\|=none' sig.txt; then echo "::error::signature has no bundle seal"; fail=1; fi
           echo "== package-type"
           [ "$(cat $app/Contents/Resources/package-type)" = nix ] || { echo "::error::package-type missing"; fail=1; }
+          echo "== no Electron demo app or update feed in the bundle"
+          for f in default_app.asar app-update.yml; do
+            if [ -e $app/Contents/Resources/$f ]; then echo "::error::$f is in the bundle"; fail=1; fi
+          done
           echo "== sable-tray.ico is the 18392-byte icon from the source"
           size=$(stat -f %z $app/Contents/Resources/sable-tray.ico); echo "size $size"
           [ "$size" = 18392 ] || { echo "::error::sable-tray.ico is $size bytes"; fail=1; }

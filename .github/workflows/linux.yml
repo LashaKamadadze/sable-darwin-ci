@@ -1,0 +1,78 @@
+name: sable-desktop on linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: branch or commit of LashaKamadadze/nixpkgs to build
+        default: sable-desktop-darwin-26.12.3
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 340
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache || true
+          df -h /
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          nix build "github:LashaKamadadze/nixpkgs/$REF#sable-desktop" -L
+          nix path-info -Sh ./result
+
+      - name: Check the installed files
+        run: |
+          fail=0
+          cd result
+          find . -type f -not -path './share/sable/dist/*' | sort
+          for f in bin/sable \
+            share/applications/moe.sable.client.desktop \
+            share/metainfo/moe.sable.client.metainfo.xml \
+            share/icons/hicolor/{32x32,64x64,128x128,256x256}/apps/moe.sable.client.png \
+            share/sable/app.asar share/sable/dist/config.json; do
+            [ -e "$f" ] || { echo "::error::$f is missing"; fail=1; }
+          done
+          for f in default_app.asar app-update.yml; do
+            if [ -e "share/sable/$f" ]; then echo "::error::$f is installed"; fail=1; fi
+          done
+          [ "$(cat share/sable/package-type)" = nix ] || { echo "::error::package-type is wrong"; fail=1; }
+          for n in $(find share/sable/app.asar.unpacked -name '*.node'); do
+            echo "== $n"
+            if ldd "$n" | grep 'not found'; then echo "::error::$n has missing libraries"; fail=1; fi
+          done
+          exit $fail
+
+      - name: Launch and take a screenshot
+        run: |
+          # Chromium's sandbox needs user namespaces, which Ubuntu 24.04 restricts
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -q && sudo apt-get install -yq xvfb imagemagick dbus-x11
+          Xvfb :99 -screen 0 1280x800x24 &
+          export DISPLAY=:99
+          dbus-run-session -- result/bin/sable --password-store=basic > sable.log 2>&1 &
+          sleep 90
+          import -window root sable.png || true
+          tail -60 sable.log
+          pgrep -f share/sable/app.asar > /dev/null || { echo "::error::Sable is not running"; exit 1; }
+          grep -q 'sign-in methods discovered' sable.log || { echo "::error::no homeserver discovery in the log"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sable-${{ matrix.runner }}
+          path: |
+            sable.png
+            sable.log
+          if-no-files-found: ignore
